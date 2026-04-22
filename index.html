@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>SAMAR.SYS — Terminal</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700;800&display=swap');
+
+  :root {
+    --yellow: #F5C518;
+    --yellow-dim: #F5C51866;
+    --yellow-ghost: #F5C51818;
+    --bg: #0A0A0A;
+    --bg2: #111111;
+    --text: #E0E0E0;
+    --dim: #555;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    font-family: 'JetBrains Mono', monospace;
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+
+  /* Scanline overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.08) 2px,
+      rgba(0,0,0,0.08) 4px
+    );
+    pointer-events: none;
+    z-index: 100;
+  }
+
+  .terminal {
+    width: 100%;
+    max-width: 720px;
+    background: var(--bg2);
+    border: 1px solid var(--yellow);
+    border-radius: 4px;
+    box-shadow:
+      0 0 0 1px #000,
+      0 0 40px rgba(245,197,24,0.15),
+      0 0 80px rgba(245,197,24,0.06);
+    overflow: hidden;
+  }
+
+  /* Title bar */
+  .titlebar {
+    background: var(--yellow);
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .titlebar-title {
+    font-size: 11px;
+    font-weight: 800;
+    color: #0A0A0A;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+  }
+  .titlebar-dots {
+    display: flex;
+    gap: 6px;
+  }
+  .dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: #0A0A0A;
+    opacity: 0.3;
+  }
+
+  /* Output area */
+  .output {
+    padding: 20px 24px;
+    min-height: 320px;
+    max-height: 460px;
+    overflow-y: auto;
+    font-size: 13px;
+    line-height: 1.7;
+    scrollbar-width: thin;
+    scrollbar-color: var(--yellow-dim) transparent;
+  }
+  .output::-webkit-scrollbar { width: 4px; }
+  .output::-webkit-scrollbar-thumb { background: var(--yellow-dim); border-radius: 2px; }
+
+  .line { display: block; }
+  .line + .line { margin-top: 2px; }
+
+  .prompt-line { color: var(--yellow); }
+  .prompt-line .path { color: var(--dim); }
+  .prompt-line .cmd { color: var(--text); }
+
+  .response { color: var(--text); padding-left: 2px; }
+  .response.accent { color: var(--yellow); font-weight: 700; }
+  .response.dim { color: var(--dim); }
+  .response.error { color: #ff5f5f; }
+  .response.success { color: #7fff7f; }
+
+  .separator {
+    border: none;
+    border-top: 1px solid #1e1e1e;
+    margin: 12px 0;
+  }
+
+  /* Typing effect */
+  @keyframes reveal {
+    from { opacity: 0; transform: translateY(4px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .animated { animation: reveal 0.18s ease forwards; }
+
+  /* Input row */
+  .input-row {
+    border-top: 1px solid #1a1a1a;
+    padding: 14px 24px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #0d0d0d;
+  }
+  .input-label {
+    color: var(--yellow);
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .input-label .path { color: var(--dim); font-weight: 400; }
+  input[type=text] {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    caret-color: var(--yellow);
+  }
+
+  /* Hint bar */
+  .hints {
+    padding: 8px 24px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    background: #0d0d0d;
+    border-top: 1px solid #141414;
+  }
+  .hint {
+    font-size: 10px;
+    padding: 3px 8px;
+    border: 1px solid #222;
+    border-radius: 2px;
+    color: var(--dim);
+    cursor: pointer;
+    transition: all 0.15s;
+    letter-spacing: 0.05em;
+  }
+  .hint:hover {
+    border-color: var(--yellow);
+    color: var(--yellow);
+    background: var(--yellow-ghost);
+  }
+
+  /* ASCII art */
+  .ascii { color: var(--yellow); font-size: 11px; line-height: 1.3; white-space: pre; }
+  .ascii.small { font-size: 10px; }
+
+  /* Glitch text */
+  @keyframes glitch {
+    0%,100% { text-shadow: none; }
+    20% { text-shadow: -2px 0 #ff0040, 2px 0 #00fff2; }
+    40% { text-shadow: 2px 0 #ff0040, -2px 0 #00fff2; }
+    60% { text-shadow: none; }
+  }
+  .glitch { animation: glitch 0.4s steps(1) 1; }
+
+  /* Blink */
+  @keyframes blink { 50% { opacity: 0; } }
+  .cursor { animation: blink 1s step-end infinite; color: var(--yellow); }
+
+  /* Progress bar */
+  .progress-bar {
+    display: inline-block;
+    width: 200px;
+    height: 10px;
+    background: #1a1a1a;
+    border: 1px solid #333;
+    border-radius: 2px;
+    overflow: hidden;
+    vertical-align: middle;
+    margin-left: 8px;
+  }
+  .progress-fill {
+    height: 100%;
+    background: var(--yellow);
+    transition: width 0.6s ease;
+  }
+
+  /* Table */
+  .t-row { display: grid; grid-template-columns: 130px 1fr; gap: 4px; }
+  .t-key { color: var(--yellow); }
+  .t-val { color: var(--text); }
+</style>
+</head>
+<body>
+
+<div class="terminal">
+
+  <div class="titlebar">
+    <span class="titlebar-title">⬛ SAMAR.SYS — PROFILE ACCESS TERMINAL v2.4.1</span>
+    <div class="titlebar-dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>
+  </div>
+
+  <div class="output" id="output"></div>
+
+  <div class="input-row">
+    <span class="input-label"><span class="path">visitor@samar</span>:~$</span>
+    <input type="text" id="cmd" placeholder="type a command..." autocomplete="off" autocorrect="off" spellcheck="false"/>
+  </div>
+
+  <div class="hints" id="hints"></div>
+
+</div>
+
+<script>
+const output = document.getElementById('output');
+const cmdInput = document.getElementById('cmd');
+const hintsEl = document.getElementById('hints');
+
+// ─── DATA ────────────────────────────────────────────────────────────────────
+const COMMANDS = {
+  help: null,
+  whoami: null,
+  skills: null,
+  stack: null,
+  contact: null,
+  status: null,
+  projects: null,
+  secret: null,
+  clear: null,
+  sudo: null,
+  hack: null,
+};
+
+const HINT_LABELS = ['help','whoami','skills','stack','contact','status','projects','secret','hack'];
+
+// ─── PRINT HELPERS ───────────────────────────────────────────────────────────
+let printQueue = [];
+let printing = false;
+
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function printLines(lines, delay = 38) {
+  printQueue.push({ lines, delay });
+  if (!printing) flushQueue();
+}
+
+function flushQueue() {
+  if (!printQueue.length) { printing = false; return; }
+  printing = true;
+  const { lines, delay } = printQueue.shift();
+  let i = 0;
+  function next() {
+    if (i >= lines.length) { flushQueue(); return; }
+    const l = lines[i++];
+    if (l === '---') {
+      const hr = document.createElement('hr');
+      hr.className = 'separator';
+      output.appendChild(hr);
+    } else {
+      const el = document.createElement('span');
+      el.className = 'line animated ' + (l.cls || 'response');
+      el.innerHTML = l.html || escapeHtml(l.text || '');
+      output.appendChild(el);
+    }
+    output.scrollTop = output.scrollHeight;
+    setTimeout(next, l.instant ? 0 : delay);
+  }
+  next();
+}
+
+function prompt(cmd) {
+  printLines([{
+    cls: 'prompt-line',
+    html: `<span class="path">visitor@samar</span>:~$ <span class="cmd">${escapeHtml(cmd)}</span>`,
+    instant: true
+  }]);
+}
+
+function blank() { printLines([{ text: '', instant: true }]); }
+
+function t(text, cls='response') { return { text, cls }; }
+function h(html, cls='response') { return { html, cls }; }
+function acc(text) { return { text, cls:'response accent' }; }
+function dim(text) { return { text, cls:'response dim' }; }
+function err(text) { return { text, cls:'response error' }; }
+function ok(text)  { return { text, cls:'response success' }; }
+
+// ─── COMMANDS ────────────────────────────────────────────────────────────────
+function runCommand(raw) {
+  const cmd = raw.trim().toLowerCase();
+  if (!cmd) return;
+  prompt(raw.trim());
+
+  if (cmd === 'clear') {
+    setTimeout(() => { output.innerHTML = ''; }, 80);
+    return;
+  }
+
+  if (cmd === 'help') {
+    blank();
+    printLines([
+      acc('  AVAILABLE COMMANDS'),
+      '---',
+      h('  <span style="color:var(--yellow)">whoami</span>    → who is SAMAR?'),
+      h('  <span style="color:var(--yellow)">skills</span>    → skill levels + XP'),
+      h('  <span style="color:var(--yellow)">stack</span>     → full tech stack'),
+      h('  <span style="color:var(--yellow)">projects</span>  → featured work'),
+      h('  <span style="color:var(--yellow)">status</span>    → availability & current mood'),
+      h('  <span style="color:var(--yellow)">contact</span>   → how to reach me'),
+      h('  <span style="color:var(--yellow)">hack</span>      → try to hack this system 😏'),
+      h('  <span style="color:var(--yellow)">secret</span>    → ...'),
+      h('  <span style="color:var(--yellow)">clear</span>     → clear terminal'),
+      '---',
+    ]);
+    blank();
+    return;
+  }
+
+  if (cmd === 'whoami') {
+    blank();
+    printLines([
+      h(`<span class="ascii small">
+  ┌──────────────────────────────────────┐
+  │  IDENTITY FILE — CLASSIFIED          │
+  └──────────────────────────────────────┘</span>`),
+      blank(),
+      h('  <span class="t-row"><span class="t-key">NAME</span><span class="t-val">SAMAR</span></span>'),
+      h('  <span class="t-row"><span class="t-key">ROLE</span><span class="t-val">Full Stack Engineer & Cloud Architect</span></span>'),
+      h('  <span class="t-row"><span class="t-key">BASE</span><span class="t-val">🌍 Somewhere between caffeine and code</span></span>'),
+      h('  <span class="t-row"><span class="t-key">MISSION</span><span class="t-val">Build things that scale. Break things that don\'t.</span></span>'),
+      h('  <span class="t-row"><span class="t-key">OBSESSED WITH</span><span class="t-val">Performance · Clean APIs · Ship speed</span></span>'),
+      h('  <span class="t-row"><span class="t-key">CURRENTLY</span><span class="t-val">Open to opportunities 🟡</span></span>'),
+    ]);
+    blank();
+    return;
+  }
+
+  if (cmd === 'skills') {
+    blank();
+    printLines([acc('  SKILL MATRIX — XP BREAKDOWN')]);
+    printLines(['---']);
+    const skills = [
+      ['Frontend',  92],
+      ['Backend',   88],
+      ['Cloud/AWS', 85],
+      ['DevOps',    80],
+      ['Databases', 83],
+      ['System Design', 78],
+    ];
+    skills.forEach(([name, xp]) => {
+      const filled = Math.round(xp / 5);
+      const blocks = '█'.repeat(filled) + '░'.repeat(20 - filled);
+      printLines([h(`  <span style="color:var(--dim);width:120px;display:inline-block">${name.padEnd(14)}</span><span style="color:var(--yellow)">${blocks}</span> <span style="color:var(--dim)">${xp}xp</span>`)]);
+    });
+    printLines(['---']);
+    blank();
+    return;
+  }
+
+  if (cmd === 'stack') {
+    blank();
+    printLines([
+      acc('  TECH STACK — LOADED MODULES'),
+      '---',
+      h('  <span style="color:var(--dim)">// FRONTEND</span>'),
+      t('  React · Next.js · TypeScript · Tailwind · Vue'),
+      h('  <span style="color:var(--dim)">// BACKEND</span>'),
+      t('  Node.js · Python · FastAPI · Express · GraphQL'),
+      h('  <span style="color:var(--dim)">// DATA</span>'),
+      t('  PostgreSQL · MongoDB · Redis · Elasticsearch'),
+      h('  <span style="color:var(--dim)">// INFRA</span>'),
+      t('  AWS · GCP · Docker · Kubernetes · Terraform'),
+      h('  <span style="color:var(--dim)">// TOOLING</span>'),
+      t('  GitHub Actions · Nginx · Linux · Vim (yes, Vim)'),
+      '---',
+    ]);
+    blank();
+    return;
+  }
+
+  if (cmd === 'projects') {
+    blank();
+    printLines([
+      acc('  FEATURED PROJECTS'),
+      '---',
+      h('  <span style="color:var(--yellow)">01.</span> <b>ProjectAlpha</b>'),
+      dim('      Scalable SaaS platform · 50k+ users · AWS + Next.js'),
+      blank(),
+      h('  <span style="color:var(--yellow)">02.</span> <b>OpenLib</b>'),
+      dim('      OSS library · 2.1k GitHub stars · TypeScript'),
+      blank(),
+      h('  <span style="color:var(--yellow)">03.</span> <b>InfraBot</b>'),
+      dim('      K8s auto-scaling tool · Terraform · Go'),
+      '---',
+      dim('  → More at github.com/SAMAR'),
+    ]);
+    blank();
+    return;
+  }
+
+  if (cmd === 'status') {
+    blank();
+    printLines([
+      acc('  SYSTEM STATUS'),
+      '---',
+    ]);
+    const stats = [
+      ['availability', '🟡 OPEN TO WORK'],
+      ['energy',       '██████████ 98%'],
+      ['coffee',       '4 cups today ☕'],
+      ['commits today','12 and counting'],
+      ['mood',         'shipping mode 🚀'],
+      ['location',     'deep in the zone'],
+    ];
+    stats.forEach(([k, v]) => {
+      printLines([h(`  <span style="color:var(--dim);display:inline-block;width:150px">${k}</span><span style="color:var(--yellow)">${v}</span>`)]);
+    });
+    printLines(['---']);
+    blank();
+    return;
+  }
+
+  if (cmd === 'contact') {
+    blank();
+    printLines([
+      acc('  CONTACT PROTOCOLS'),
+      '---',
+      h('  <span style="color:var(--yellow)">✉</span>  samar@email.com'),
+      h('  <span style="color:var(--yellow)">in</span>  linkedin.com/in/SAMAR'),
+      h('  <span style="color:var(--yellow)">𝕏</span>  twitter.com/SAMAR'),
+      h('  <span style="color:var(--yellow)">⌨</span>  github.com/SAMAR'),
+      '---',
+      dim('  Response time: < 24h · No spam pls.'),
+    ]);
+    blank();
+    return;
+  }
+
+  if (cmd === 'hack') {
+    blank();
+    const frames = [
+      h('  <span style="color:#ff5f5f">Initiating intrusion sequence...</span>'),
+      h('  <span style="color:#ff5f5f">Bypassing firewall...</span>  ██████░░░░ 60%'),
+      h('  <span style="color:#ff5f5f">Decrypting credentials...</span> █████████░ 90%'),
+      h('  <span style="color:#ff5f5f">ACCESS GRANTED ████████████ 100%</span>'),
+    ];
+    printLines(frames, 600);
+    setTimeout(() => {
+      printLines([
+        blank(),
+        h('  <span style="color:var(--yellow);font-weight:700">Just kidding.</span>'),
+        t('  Nice try though. You\'d need better tools. 😏'),
+        blank(),
+        dim('  Tip: try "secret" if you\'re feeling brave.'),
+      ]);
+      blank();
+    }, 3200);
+    return;
+  }
+
+  if (cmd === 'secret') {
+    blank();
+    printLines([
+      h('<span class="ascii" style="font-size:9px;color:var(--yellow)">  ██╗   ██╗ ██████╗ ██╗   ██╗    ███████╗ ██████╗ ██╗   ██╗███╗   ██╗██████╗ \n  ╚██╗ ██╔╝██╔═══██╗██║   ██║    ██╔════╝██╔═══██╗██║   ██║████╗  ██║██╔══██╗\n   ╚████╔╝ ██║   ██║██║   ██║    █████╗  ██║   ██║██║   ██║██╔██╗ ██║██║  ██║\n    ╚██╔╝  ██║   ██║██║   ██║    ██╔══╝  ██║   ██║██║   ██║██║╚██╗██║██║  ██║\n     ██║   ╚██████╔╝╚██████╔╝    ██║     ╚██████╔╝╚██████╔╝██║ ╚████║██████╔╝\n     ╚═╝    ╚═════╝  ╚═════╝     ╚═╝      ╚═════╝  ╚═════╝ ╚═╝  ╚═══╝╚═════╝ </span>'),
+      blank(),
+      acc('  SECRET UNLOCKED 🔓'),
+      t('  The best devs aren\'t the ones who know everything.'),
+      t('  They\'re the ones who know how to find it — and ship.'),
+      blank(),
+      dim('  "Make it work. Make it right. Make it fast."'),
+      dim('                               — Kent Beck'),
+      blank(),
+      ok('  +500 XP awarded. Achievement: CURIOUS MIND 🏆'),
+    ]);
+    blank();
+    return;
+  }
+
+  if (cmd === 'sudo') {
+    blank();
+    printLines([
+      err('  [sudo] password for visitor: '),
+    ]);
+    setTimeout(() => {
+      printLines([
+        err('  Sorry, this incident will be reported.'),
+        dim('  (jk — but you\'re not root here 😄)'),
+      ]);
+      blank();
+    }, 900);
+    return;
+  }
+
+  // Unknown
+  blank();
+  printLines([
+    err(`  command not found: ${raw.trim()}`),
+    dim('  Type "help" to see available commands.'),
+  ]);
+  blank();
+}
+
+// ─── BOOT SEQUENCE ───────────────────────────────────────────────────────────
+function boot() {
+  printLines([
+    h(`<span class="ascii">
+  ╔═══════════════════════════════════════════════╗
+  ║  SAMAR.SYS  ·  Profile Terminal  v2.4.1       ║
+  ╚═══════════════════════════════════════════════╝</span>`),
+    blank(),
+  ], 0);
+
+  setTimeout(() => {
+    printLines([
+      dim('  Initializing...'),
+    ]);
+  }, 200);
+
+  setTimeout(() => {
+    printLines([
+      ok('  [OK] Identity module loaded'),
+      ok('  [OK] Skills database mounted'),
+      ok('  [OK] Projects index ready'),
+      ok('  [OK] Contact protocols online'),
+    ], 60);
+  }, 500);
+
+  setTimeout(() => {
+    printLines([
+      blank(),
+      acc('  Access granted. Welcome, visitor.'),
+      t('  Type "help" to explore — or just start hacking.'),
+      blank(),
+    ]);
+  }, 1400);
+}
+
+// ─── HINTS ───────────────────────────────────────────────────────────────────
+HINT_LABELS.forEach(cmd => {
+  const btn = document.createElement('span');
+  btn.className = 'hint';
+  btn.textContent = cmd;
+  btn.onclick = () => {
+    cmdInput.value = cmd;
+    cmdInput.focus();
+    runCommand(cmd);
+    cmdInput.value = '';
+  };
+  hintsEl.appendChild(btn);
+});
+
+// ─── INPUT HANDLER ───────────────────────────────────────────────────────────
+const history = [];
+let histIdx = -1;
+
+cmdInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    const val = cmdInput.value;
+    if (val.trim()) { history.unshift(val); histIdx = -1; }
+    runCommand(val);
+    cmdInput.value = '';
+  }
+  if (e.key === 'ArrowUp') {
+    histIdx = Math.min(histIdx + 1, history.length - 1);
+    cmdInput.value = history[histIdx] || '';
+    e.preventDefault();
+  }
+  if (e.key === 'ArrowDown') {
+    histIdx = Math.max(histIdx - 1, -1);
+    cmdInput.value = histIdx === -1 ? '' : history[histIdx];
+    e.preventDefault();
+  }
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const partial = cmdInput.value.toLowerCase();
+    const match = Object.keys(COMMANDS).find(c => c.startsWith(partial));
+    if (match) cmdInput.value = match;
+  }
+});
+
+document.querySelector('.terminal').addEventListener('click', () => cmdInput.focus());
+
+boot();
+cmdInput.focus();
+</script>
+</body>
+</html>
